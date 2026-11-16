@@ -1,0 +1,49 @@
+@page "/jits"
+@inject JournalState Journal
+
+<PageTitle>Collection | JitDex</PageTitle>
+<div class="page-heading">
+    <div><p class="eyebrow">YOUR FIELD JOURNAL</p><h1>Your collection<span class="heading-dot">.</span></h1><p class="muted">Small encounters. A growing story.</p></div>
+    <a class="button primary" href="camera"><Icon Name="camera" /> New sighting</a>
+</div>
+<div class="collection-toolbar">
+    <div class="segmented" role="group" aria-label="Collection view">
+        <button class="@(!_examples ? "selected" : "")" aria-pressed="@(!_examples)" @onclick="ShowMine">My sightings <span>@Journal.Sightings.Count</span></button>
+        <button class="@(_examples ? "selected" : "")" aria-pressed="@_examples" @onclick="ShowExamples">Examples <span>3</span></button>
+    </div>
+    <a class="text-link" href="leaderboard"><Icon Name="trophy" /> Leaderboard <Icon Name="arrow" /></a>
+</div>
+@if (_examples || Journal.Sightings.Count > 0)
+{
+    <div class="collection-subhead"><p class="small muted">@(_examples ? "Illustrated demo entries · not your sightings or AI results" : "Kept in this tab only · download photos to keep a permanent copy")</p>
+    <label class="search-field"><Icon Name="search" /><span class="sr-only">Search sightings</span><input type="search" placeholder="Search your journal" @bind="_search" @bind:event="oninput" /></label></div>
+    @if (!Visible.Any())
+    {
+        <div class="empty-state compact"><Icon Name="search" /><h2>No sightings found</h2><p>Try another name or date.</p><button class="button secondary" @onclick="() => _search = string.Empty">Clear search</button></div>
+    }
+    else
+    {
+        <div class="sighting-grid">
+            @foreach (var item in Visible)
+            {
+                <a class="sighting-card" href="@($"jits/{item.Id}")">
+                    <div class="card-image"><img src="@item.ImageUrl" alt="@(item.IsExample ? $"Illustration of a {item.Name.ToLowerInvariant()}" : "Your captured wildlife photo")" loading="lazy" /><span class="badge">@(item.IsExample ? "EXAMPLE" : "NOT IDENTIFIED")</span></div>
+                    <div class="card-copy"><span class="card-date">@item.CapturedAt.ToString("dd MMM yyyy")</span><h2>@item.Name</h2><div class="card-foot"><span>@(item.IsExample ? item.ScientificName : "Saved for this session")</span><Icon Name="arrow" /></div></div>
+                </a>
+            }
+        </div>
+    }
+}
+else
+{
+    <section class="empty-state"><span class="empty-icon"><Icon /></span><p class="eyebrow">ROOM FOR YOUR FIRST DISCOVERY</p><h2>The world is full<br />of little wonders.</h2><p>Meet something wild? Take a photo and start your field journal.</p><a class="button primary" href="camera"><Icon Name="camera" /> Open camera</a><button class="text-link" @onclick="ShowExamples">Take a look at the examples <Icon Name="arrow" /></button></section>
+}
+
+@code {
+    private bool _examples;
+    private string _search = "";
+    private IEnumerable<Sighting> Visible => (_examples ? JournalState.Examples : Journal.Sightings)
+        .Where(s => $"{s.Name} {s.ScientificName} {s.CapturedAt:dd MMM yyyy}".Contains(_search, StringComparison.OrdinalIgnoreCase));
+    private void ShowMine() { _examples = false; _search = ""; }
+    private void ShowExamples() { _examples = true; _search = ""; }
+}

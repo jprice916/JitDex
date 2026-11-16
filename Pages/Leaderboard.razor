@@ -1,0 +1,25 @@
+@page "/leaderboard"
+<PageTitle>Leaderboard | JitDex</PageTitle>
+<a class="back-link" href="jits"><Icon Name="back" /> Back to collection</a>
+<div class="page-heading"><div><p class="eyebrow">A SHARED SENSE OF WONDER</p><h1>Out exploring<span class="heading-dot">.</span></h1><p class="muted">A little inspiration from fellow nature lovers.</p></div><span class="row-icon"><Icon Name="trophy" /></span></div>
+<section class="leaderboard-panel">
+    <div class="panel-heading"><h2>Community journal</h2><span class="badge inline">DESIGN PREVIEW</span></div>
+    @if (_examples)
+    {
+        <p class="small muted">Fictional example rankings, ordered by unique species. No live accounts or scores.</p>
+        <div class="rank-labels"><span>EXPLORER</span><span>UNIQUE SPECIES</span></div>
+        @foreach (var row in Rows)
+        {
+            <div class="rank-row"><span class="rank-number">@row.Rank.ToString("00")</span><span class="rank-avatar">@row.Initials</span><span class="rank-name">@row.Name<small>Example explorer</small></span><strong>@row.Count</strong></div>
+        }
+        <button class="text-link" @onclick="() => _examples = false">Hide examples</button>
+    }
+    else
+    {
+        <div class="empty-state compact"><Icon Name="trophy" /><h2>There's room to grow.</h2><p>The community leaderboard will arrive with connected accounts.</p><button class="button secondary" @onclick="() => _examples = true">View example leaderboard <Icon Name="arrow" /></button></div>
+    }
+</section>
+@code {
+    private bool _examples;
+    private static readonly (int Rank, string Initials, string Name, int Count)[] Rows = [(1, "RW", "Rowan Woods", 24), (2, "ML", "Moss & Light", 18), (3, "FP", "Fern Paths", 12)];
+}

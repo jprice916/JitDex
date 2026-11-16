@@ -1,0 +1,28 @@
+<svg class="icon @Class" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    @foreach (var path in Paths)
+    {
+        <path d="@path" />
+    }
+</svg>
+
+@code {
+    [Parameter] public string Name { get; set; } = "leaf";
+    [Parameter] public string? Class { get; set; }
+    private string[] Paths => Name switch
+    {
+        "camera" => ["M8 6 9.5 3h5L16 6h4a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2Z", "M16 13a4 4 0 1 1-8 0 4 4 0 0 1 8 0"],
+        "collection" => ["M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z"],
+        "account" => ["M16 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0", "M4 21v-2a8 8 0 0 1 16 0v2"],
+        "arrow" => ["M4 12h16 M14 6l6 6-6 6"],
+        "back" => ["M20 12H4 M10 6l-6 6 6 6"],
+        "search" => ["M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0 M15 15l6 6"],
+        "upload" => ["M12 16V3 M7 8l5-5 5 5 M3 15v5a1 1 0 0 0 1 1h16a1 1 0 0 0 1-1v-5"],
+        "check" => ["m5 12 4 4L19 6"],
+        "sound" => ["M11 4 5 9H2v6h3l6 5Z M15 8a6 6 0 0 1 0 8 M18 4a11 11 0 0 1 0 16"],
+        "settings" => ["M4 6h16 M4 12h16 M4 18h16 M8 3v6 M16 9v6 M10 15v6"],
+        "stats" => ["M4 20V10 M12 20V4 M20 20v-7"],
+        "trophy" => ["M7 3h10v5a5 5 0 0 1-10 0Z M7 5H3v2a5 5 0 0 0 5 5 M17 5h4v2a5 5 0 0 1-5 5 M12 13v7 M7 21h10"],
+        "close" => ["m6 6 12 12 M6 18 18 6"],
+        _ => ["M20 3C7 1 2 7 5 14s15 6 15-11Z M3 21 15 9 M7 17v-6 M7 17h6"]
+    };
+}

@@ -1,0 +1,171 @@
+@page "/camera"
+@implements IAsyncDisposable
+@inject IJSRuntime JS
+@inject JournalState Journal
+@inject NavigationManager Navigation
+
+<PageTitle>Capture | JitDex</PageTitle>
+<div class="page-heading"><div><p class="eyebrow">PAUSE. LOOK. DISCOVER.</p><h1>A moment in the wild<span class="heading-dot">.</span></h1><p class="muted">A small encounter worth remembering.</p></div><span class="step-label">01 / CAPTURE</span></div>
+<div class="capture-layout">
+    <section class="capture-panel" aria-label="Camera and photo preview">
+        <div class="viewfinder">
+            <video @ref="_video" class="camera-preview" hidden="@(!_cameraOpen)" autoplay muted playsinline aria-label="Live camera preview"></video>
+            @if (_photo is not null && !_cameraOpen)
+            {
+                <img class="photo-preview" src="@_photo.Url" alt="Your selected wildlife photo" />
+            }
+            else if (!_cameraOpen)
+            {
+                <div class="camera-empty"><span class="camera-symbol"><Icon Name="camera" /></span><h2>What's out there?</h2><p>Open your camera to take a closer look.</p><button class="button primary" @onclick="OpenCamera" disabled="@Unavailable"><Icon Name="camera" /> Open camera</button></div>
+            }
+            @if (_cameraOpen) { <span class="viewfinder-label"><span></span> LIVE VIEW</span> }
+        </div>
+        @if (_cameraOpen)
+        {
+            <div class="shutter-bar"><button class="text-link" @onclick="StopCamera" disabled="@Unavailable">Stop camera</button><button class="shutter" @onclick="Capture" disabled="@Unavailable" aria-label="Take picture"><span></span></button><span class="small muted">Take picture</span></div>
+        }
+        else if (_photo is not null)
+        {
+            <div class="confirmation-bar"><span><Icon Name="check" /> Ready to keep?</span><span class="small muted">Review your photo below.</span></div>
+        }
+        @if (_cameraOpen && _devices.Length > 1)
+        {
+            <div class="camera-select"><label for="camera-select">Camera</label><select id="camera-select" value="@_deviceId" @onchange="ChangeCamera" disabled="@Unavailable"><option value="">Default camera</option>@foreach (var device in _devices) { <option value="@device.DeviceId">@device.Label</option> }</select></div>
+        }
+    </section>
+    <aside class="capture-aside">
+        @if (_photo is not null)
+        {
+            <p class="eyebrow">YOUR NEXT DISCOVERY</p><h2>Keep this moment.</h2><p>Happy with your photo? Add it to your collection, or take another.</p>
+            <div class="stacked-actions"><button class="button primary" @onclick="KeepPhoto" disabled="@Unavailable"><Icon Name="check" /> Keep photo</button><button class="button secondary" @onclick="OpenCamera" disabled="@Unavailable"><Icon Name="camera" /> Retake photo</button><a class="text-link" href="@_photo.Url" download="@_photo.Name">Download a copy <Icon Name="arrow" /></a></div>
+            <p class="small muted">Kept photos remain in this tab only. Download a copy before refreshing or closing. Identification is not connected yet.</p>
+        }
+        else
+        {
+            <p class="eyebrow">A GOOD PHOTO STARTS HERE</p><h2>Observe, gently.</h2><ol class="capture-tips"><li>Give wildlife room to be wild.</li><li>Keep the animal in the frame.</li><li>Find natural light and hold steady.</li></ol>
+        }
+        <div class="upload-panel"><span class="eyebrow">ALREADY HAVE A PHOTO?</span><label class="upload-button" for="upload-input"><Icon Name="upload" /> Choose a picture</label><input @ref="_uploadInput" class="file-input" id="upload-input" type="file" accept="image/jpeg,image/png,image/webp" aria-describedby="photo-help" disabled="@Unavailable" @onchange="UploadPhoto" /><p id="photo-help" class="small muted">JPEG, PNG or WebP. Up to 15 MB.</p></div>
+        @if (_busy) { <p class="notice" role="status">@_status</p> }
+        @if (_error is not null) { <p class="notice error" role="alert">@_error</p> }
+    </aside>
+</div>
+
+@code {
+    private ElementReference _video, _uploadInput;
+    private IJSObjectReference? _module;
+    private PhotoPreview? _photo;
+    private CameraDevice[] _devices = [];
+    private string? _error;
+    private string _status = "Preparing photo...";
+    private string _deviceId = "";
+    private bool _busy, _disposed, _cameraOpen;
+    private bool Unavailable => _module is null || _busy;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender) return;
+        try
+        {
+            var module = await JS.InvokeAsync<IJSObjectReference>("import", "./js/photoCapture.js");
+            if (_disposed) { await module.DisposeAsync(); return; }
+            _module = module;
+        }
+        catch (JSException)
+        {
+            _error = "Camera controls could not load. Refresh this page to try again.";
+        }
+        if (!_disposed) StateHasChanged();
+    }
+
+    private Task OpenCamera() => Run(async () =>
+    {
+        _status = "Waiting for camera permission and preview...";
+        _error = await _module!.InvokeAsync<string?>("startCamera", _video, _deviceId);
+        _cameraOpen = _error is null && !_disposed;
+        if (_cameraOpen)
+            _devices = await _module!.InvokeAsync<CameraDevice[]>("getCameras");
+    });
+
+    private async Task ChangeCamera(ChangeEventArgs args)
+    {
+        _deviceId = args.Value?.ToString() ?? "";
+        await OpenCamera();
+    }
+
+    private async Task StopCamera()
+    {
+        if (_module is not null) await _module.InvokeVoidAsync("stopCamera", _video);
+        _cameraOpen = false;
+    }
+
+    private Task Capture() => Run(async () =>
+    {
+        _status = "Taking picture...";
+        var result = await _module!.InvokeAsync<CaptureResult>("capturePhoto", _video);
+        _error = result.Error;
+        if (result.Photo is not null && !_disposed)
+        {
+            await ReplacePhoto(result.Photo);
+            await StopCamera();
+        }
+    });
+
+    private Task UploadPhoto(ChangeEventArgs _) => Run(async () =>
+    {
+        _status = "Preparing preview...";
+        var result = await _module!.InvokeAsync<CaptureResult>("createPreview", _uploadInput, _video);
+        _error = result.Error;
+        if (result.Photo is not null && !_disposed)
+        {
+            await ReplacePhoto(result.Photo);
+            await StopCamera();
+        }
+    });
+
+    private async Task Run(Func<Task> action)
+    {
+        if (Unavailable || _disposed) return;
+        _busy = true;
+        _error = null;
+        try { await action(); }
+        catch (JSException) { _error = "Could not prepare the camera or photo. Try again, or upload a picture."; }
+        finally { _busy = false; }
+    }
+
+    private async Task ReplacePhoto(PhotoPreview photo)
+    {
+        await ClearPhoto();
+        _photo = photo;
+    }
+
+    private async Task ClearPhoto()
+    {
+        if (_photo is not null && _module is not null)
+            await _module.InvokeVoidAsync("releasePreview", _video, _photo.Url);
+        _photo = null;
+    }
+
+    private Task KeepPhoto() => Run(async () =>
+    {
+        if (_photo is null) return;
+        // Transfer ownership so leaving this page doesn't revoke a kept image.
+        await _module!.InvokeVoidAsync("keepPreview", _video, _photo.Url);
+        if (_disposed) return;
+        Journal.Keep(_photo.Url, _photo.Name);
+        _photo = null;
+        await StopCamera();
+        Navigation.NavigateTo("jits");
+    });
+
+    public async ValueTask DisposeAsync()
+    {
+        _disposed = true;
+        if (_module is null) return;
+        await _module.InvokeVoidAsync("disposeCamera", _video);
+        await _module.DisposeAsync();
+    }
+
+    public sealed record PhotoPreview(string Url, string Name, long Size);
+    public sealed record CameraDevice(string DeviceId, string Label);
+    public sealed record CaptureResult(PhotoPreview? Photo, string? Error);
+}

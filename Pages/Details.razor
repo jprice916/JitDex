@@ -1,0 +1,63 @@
+@page "/jits/{Id}"
+@implements IAsyncDisposable
+@inject JournalState Journal
+@inject IJSRuntime JS
+
+<PageTitle>@(_sighting?.Name ?? "Sighting not found") | JitDex</PageTitle>
+<a class="back-link" href="jits"><Icon Name="back" /> Back to collection</a>
+@if (_sighting is { } item)
+{
+    <article class="detail-layout">
+        <div class="detail-image"><img src="@item.ImageUrl" alt="@(item.IsExample ? $"Illustration of a {item.Name.ToLowerInvariant()}" : "Your captured wildlife photo")" /></div>
+        <div class="detail-copy"><span class="badge inline">@(item.IsExample ? "ILLUSTRATED EXAMPLE" : "YOUR SIGHTING")</span>
+            <h1>@item.Name</h1>
+            @if (item.ScientificName.Length > 0) { <p class="scientific-name">@item.ScientificName</p> }
+            <div class="detail-meta"><span class="eyebrow">OBSERVED</span><span>@item.CapturedAt.ToString("dd MMMM yyyy")</span></div>
+            <h2>A closer look</h2><p class="description">@item.Description</p>
+            @if (item.IsExample)
+            {
+                <button class="button secondary" @onclick="Listen"><Icon Name="sound" /> Listen to description</button>
+                <p class="small muted">Demo content for exploring the design. This is not an AI identification.</p>
+            }
+            else
+            {
+                <div class="notice"><Icon /><p><strong>Kept for this session</strong><br />This photo is not uploaded. Download it before refreshing or closing the tab. AI identification is not connected yet.</p></div>
+                <a class="button secondary" href="@item.ImageUrl" download="@item.FileName"><Icon Name="upload" /> Download photo</a>
+            }
+            @if (_speechMessage is not null) { <p class="small muted" role="status">@_speechMessage</p> }
+        </div>
+    </article>
+}
+else
+{
+    <section class="empty-state"><Icon Name="collection" /><h1>This sighting isn't here.</h1><p>Session photos disappear when the tab is refreshed. You can still explore the examples or capture a new sighting.</p><a class="button primary" href="camera">New sighting <Icon Name="arrow" /></a></section>
+}
+
+@code {
+    [Parameter] public string? Id { get; set; }
+    private Sighting? _sighting;
+    private IJSObjectReference? _speech;
+    private string? _speechMessage;
+    protected override async Task OnParametersSetAsync()
+    {
+        if (_speech is not null) await _speech.InvokeVoidAsync("stopSpeaking");
+        _sighting = Journal.Find(Id);
+        _speechMessage = null;
+    }
+    private async Task Listen()
+    {
+        try
+        {
+            _speech ??= await JS.InvokeAsync<IJSObjectReference>("import", "./js/journal.js");
+            var supported = await _speech.InvokeAsync<bool>("speak", _sighting!.Description, Journal.SpeechRate / 100d);
+            _speechMessage = supported ? "Playing description. Select Listen again to restart." : "Speech playback isn't available in this browser.";
+        }
+        catch (JSException) { _speechMessage = "Speech playback could not start. Please try again."; }
+    }
+    public async ValueTask DisposeAsync()
+    {
+        if (_speech is null) return;
+        await _speech.InvokeVoidAsync("stopSpeaking");
+        await _speech.DisposeAsync();
+    }
+}

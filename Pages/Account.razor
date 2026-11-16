@@ -1,0 +1,32 @@
+@page "/account"
+@page "/account/settings"
+@page "/account/stats"
+@inject JournalState Journal
+@inject NavigationManager Navigation
+
+<PageTitle>@Title | JitDex</PageTitle>
+@if (Section != "account") { <a class="back-link" href="account"><Icon Name="back" /> Back to account</a> }
+<div class="page-heading"><div><p class="eyebrow">YOUR OWN LITTLE CORNER</p><h1>@Title<span class="heading-dot">.</span></h1><p class="muted">@Subtitle</p></div></div>
+<div class="account-layout">
+    <aside class="profile-card"><span class="profile-avatar"><Icon Name="account" /></span><h2>Curious by nature.</h2><p class="muted">You're exploring as a guest.</p><span class="badge inline">LOCAL PREVIEW</span><div class="profile-total"><strong>@Journal.Sightings.Count</strong><span>sightings this session</span></div><a class="text-link" href="signup">Create an account <Icon Name="arrow" /></a></aside>
+    <section class="account-content" aria-label="@Title">
+    @if (Section == "account")
+    {
+        <h2>Your journal, your way.</h2><div class="settings-list"><a href="account/settings"><span class="row-icon"><Icon Name="settings" /></span><span><strong>Settings</strong><small>Reading, contrast and audio</small></span><Icon Name="arrow" /></a><a href="account/stats"><span class="row-icon"><Icon Name="stats" /></span><span><strong>Your discoveries</strong><small>A look at your time in the wild</small></span><Icon Name="arrow" /></a><a href="leaderboard"><span class="row-icon"><Icon Name="trophy" /></span><span><strong>Leaderboard</strong><small>Explore the community preview</small></span><Icon Name="arrow" /></a></div><p class="small muted">Sign-in and cloud syncing will be available when account services are connected.</p><a class="button secondary" href="login">Log in <Icon Name="arrow" /></a>
+    }
+    else if (Section == "account/settings")
+    {
+        <h2>A comfortable view.</h2><div class="settings-list"><label class="setting-row"><span><strong>Larger text</strong><small>A little more room to read</small></span><input type="checkbox" role="switch" @bind="Journal.LargeText" @bind:after="Journal.NotifyChanged" /></label><label class="setting-row"><span><strong>Higher contrast</strong><small>Darker text and stronger outlines</small></span><input type="checkbox" role="switch" @bind="Journal.HighContrast" @bind:after="Journal.NotifyChanged" /></label><div class="setting-row"><label for="speech-rate"><strong>Reading speed</strong><small>@Journal.SpeechRate% of normal speed</small></label><input id="speech-rate" type="range" min="60" max="140" step="10" @bind="Journal.SpeechRate" /></div></div><p class="small muted">Preferences apply to this tab. Use Listen on an example animal's detail page to try reading speed.</p>
+    }
+    else
+    {
+        <h2>Every sighting counts.</h2><div class="stat-grid"><div><span class="eyebrow">SIGHTINGS KEPT</span><strong>@Journal.Sightings.Count</strong><p>This session</p></div><div><span class="eyebrow">IDENTIFIED SPECIES</span><strong aria-label="Not available">—</strong><p>Identification coming later</p></div></div><p class="small muted">Example entries aren't included in your stats.</p><a class="text-link" href="jits">Visit your collection <Icon Name="arrow" /></a>
+    }
+    </section>
+</div>
+
+@code {
+    private string Section => Navigation.ToBaseRelativePath(Navigation.Uri).Split('?', '#')[0].Trim('/');
+    private string Title => Section switch { "account/settings" => "Settings", "account/stats" => "Your discoveries", _ => "Your account" };
+    private string Subtitle => Section switch { "account/settings" => "Make yourself at home.", "account/stats" => "A journal built one encounter at a time.", _ => "A place for your discoveries and preferences." };
+}

@@ -1,0 +1,32 @@
+@inherits LayoutComponentBase
+@implements IDisposable
+@inject NavigationManager Navigation
+@inject JournalState Journal
+
+<div class="app-shell @(Journal.LargeText ? "large-text" : "") @(Journal.HighContrast ? "high-contrast" : "")">
+    <a class="skip-link" href="#main-content">Skip to content</a>
+    <header class="site-header">
+        <a class="brand" href="" aria-label="JitDex home"><span class="brand-mark"><Icon /></span>JitDex<span class="brand-caption">A FIELD JOURNAL</span></a>
+        @if (ShowNavigation)
+        {
+            <nav class="main-nav" aria-label="Main navigation">
+                <NavLink href="jits"><Icon Name="collection" /><span>Collection</span></NavLink>
+                <NavLink class="capture-link" href="camera"><Icon Name="camera" /><span>Capture</span></NavLink>
+                <NavLink href="account"><Icon Name="account" /><span>Account</span></NavLink>
+            </nav>
+        }
+        else
+        {
+            <a class="header-action" href="jits">Explore the journal <Icon Name="arrow" /></a>
+        }
+    </header>
+    <main id="main-content" class="page-content" tabindex="-1">@Body</main>
+    <footer class="site-footer"><span>Stay curious. Tread lightly.</span><span>JitDex <span aria-hidden="true">/</span> Your wildlife field journal</span></footer>
+</div>
+
+@code {
+    protected override void OnInitialized() => Journal.Changed += OnPreferencesChanged;
+    private void OnPreferencesChanged() => StateHasChanged();
+    public void Dispose() => Journal.Changed -= OnPreferencesChanged;
+    private bool ShowNavigation => Navigation.ToBaseRelativePath(Navigation.Uri).Split('?', '#')[0].Trim('/') is not ("" or "login" or "signup");
+}
