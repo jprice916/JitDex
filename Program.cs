@@ -10,6 +10,7 @@ var builder = WebApplication.CreateBuilder(args);
 builder.Services.AddRazorComponents()
     .AddInteractiveServerComponents();
 builder.Services.AddSingleton<PhotoStore>();
+builder.Services.AddScoped<AnimalCatalogService>();
 builder.Services.AddScoped<LeaderboardService>();
 builder.Services.AddScoped<JournalState>();
 builder.Services.AddHttpClient<AnimalDescriptionService>().RedactLoggedHeaders(new[] { "x-goog-api-key" });

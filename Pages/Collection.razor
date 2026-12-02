@@ -33,9 +33,9 @@ else if (_examples || Journal.Sightings.Count > 0)
         <div class="sighting-grid">
             @foreach (var item in Visible)
             {
-                <article class="sighting-card" @key="item.Id"><a href="@($"jits/{item.Id}")">
+                <article class="sighting-card" @key="item.Id"><a href="@(item.AnimalId is Guid animalId ? $"animals/{animalId}" : $"jits/{item.Id}")">
                     <div class="card-image"><img src="@item.ImageUrl" alt="@(item.IsExample ? $"Example Jit: {item.Name}" : "Your captured Jit photo")" loading="lazy" /></div>
-                    <div class="card-copy"><h2>@item.DisplayName</h2><time class="card-date" datetime="@item.CapturedAt.ToString("yyyy-MM-dd")">@item.CapturedAt.ToString("dd MMM yyyy")</time><div class="card-foot"><span>@(item.IsExample ? item.ScientificName : (item.ImageUrl.StartsWith("blob:") ? "Guest photo" : "Saved photo"))</span><Icon Name="arrow" /></div></div>
+                    <div class="card-copy"><h2>@item.DisplayName</h2><time class="card-date" datetime="@item.CapturedAt.ToString("O")">@item.CapturedAt.ToString("dd MMM yyyy · h:mm tt")</time><div class="card-foot"><span>@CardSubtitle(item)</span><Icon Name="arrow" /></div></div>
                 </a>
                 @if (string.IsNullOrWhiteSpace(item.Description) || item.NeedsName)
                 {
@@ -129,7 +129,21 @@ else
     private string _search = "";
 
     private IEnumerable<Sighting> Visible => (_examples ? JournalState.Examples : Journal.Sightings)
-        .Where(s => _search.Length == 0 || $"{s.DisplayName} {s.ScientificName} {s.CapturedAt:dd MMM yyyy}".Contains(_search, StringComparison.OrdinalIgnoreCase));
+        .GroupBy(s => s.AnimalId is Guid animalId ? $"animal:{animalId:N}" : $"sighting:{s.Id}")
+        .Select(group => group.OrderByDescending(s => s.CapturedAt).First())
+        .Where(s => _search.Length == 0 || $"{s.DisplayName} {s.ScientificName} {s.CapturedAt:dd MMM yyyy}".Contains(_search, StringComparison.OrdinalIgnoreCase))
+        .OrderByDescending(s => s.CapturedAt);
+
+    private string CardSubtitle(Sighting item)
+    {
+        if (item.IsExample) return item.ScientificName;
+        if (item.AnimalId is Guid animalId)
+        {
+            var count = Journal.Sightings.Count(s => s.AnimalId == animalId);
+            return $"Animal album · {count} sighting{(count == 1 ? "" : "s")}";
+        }
+        return item.ImageUrl.StartsWith("blob:") ? "Guest photo" : "Saved photo";
+    }
     private void ShowMine() { _examples = false; _search = ""; }
     private void ShowExamples() { _examples = true; _search = ""; }
 }

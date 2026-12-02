@@ -1,22 +1,34 @@
 @page "/jits/{Id}"
+@page "/animals/{AnimalId:guid}"
 @implements IAsyncDisposable
 @inject JournalState Journal
+@inject AnimalCatalogService Animals
 @inject IJSRuntime JS
 @inject NavigationManager Navigation
 
-<PageTitle>@(_sighting?.DisplayName ?? "Jit not found") | JitDex</PageTitle>
+<PageTitle>@(Current is { } current ? DisplayName(current) : "Jit not found") | JitDex</PageTitle>
 <a class="back-link" href="jits"><Icon Name="back" /> Back to your Jits</a>
-@if (_sighting is { } item)
+@if (Current is { } item)
 {
     <article class="detail-layout">
-        <div class="detail-image"><img src="@item.ImageUrl" alt="@(item.IsExample ? $"Example Jit: {item.Name}" : "Your captured Jit photo")" /></div>
-        <div class="detail-copy"><span class="entry-kind">@(item.IsExample ? "Example entry" : "Your sighting")</span>
-            <h1>@item.DisplayName</h1>
-            @if (item.ScientificName.Length > 0) { <p class="scientific-name">@item.ScientificName</p> }
-            <div class="detail-meta"><span>Observed</span><time datetime="@item.CapturedAt.ToString("yyyy-MM-dd")">@item.CapturedAt.ToString("dd MMMM yyyy")</time></div>
-            @if (!string.IsNullOrWhiteSpace(item.Description)) { <h2>A closer look</h2><p class="description">@item.Description</p> }
+        <div class="detail-media">
+            <div class="detail-image"><img src="@item.ImageUrl" alt="@(item.IsExample ? $"Example Jit: {item.Name}" : "Your captured Jit photo")" /></div>
+            @if (_album.Count > 1)
+            {
+                <nav class="album-navigation" aria-label="Animal photo album">
+                    <button class="button secondary" @onclick="PreviousPhoto" disabled="@(_albumIndex == 0)" aria-label="Previous photo">← Previous</button>
+                    <span>Photo @(_albumIndex + 1) of @_album.Count</span>
+                    <button class="button secondary" @onclick="NextPhoto" disabled="@(_albumIndex == _album.Count - 1)" aria-label="Next photo">Next →</button>
+                </nav>
+            }
+        </div>
+        <div class="detail-copy">
+            <h1>@DisplayName(item)</h1>
+            @if (!string.IsNullOrWhiteSpace(_animal?.ScientificName ?? item.ScientificName)) { <p class="scientific-name">@(_animal?.ScientificName ?? item.ScientificName)</p> }
+            <div class="detail-meta"><span>Observed</span><time datetime="@item.CapturedAt.ToString("O")">@item.CapturedAt.ToString("dd MMMM yyyy · h:mm tt")</time></div>
+            @if (!string.IsNullOrWhiteSpace(_animal?.Description ?? item.Description)) { <h2 style="margin: 0rem, 0.3rem; margin-top: 0.3rem; border-top: 1px solid var(--line);">Description</h2><p class="description">@(_animal?.Description ?? item.Description)</p> }
             <div class="detail-actions">
-                @if (!string.IsNullOrWhiteSpace(item.Description))
+                @if (!string.IsNullOrWhiteSpace(_animal?.Description ?? item.Description))
                 {
                     <button class="button primary" @onclick="Listen"><Icon Name="sound" /> Listen to description</button>
                 }
@@ -26,6 +38,23 @@
                     <button class="button secondary remove-jit" disabled="@_removing" @onclick="() => Remove(item)">@(_removing ? "Removing..." : "Remove Jit")</button>
                 }
             </div>
+            @if (!string.IsNullOrWhiteSpace(item.LocationLabel))
+            {
+                <section class="location-card" aria-label="Sighting location">
+                    <div class="location-heading"><div><h2>Location</h2><p>@item.LocationLabel</p></div><Icon Name="pin" /></div>
+                    @if (item.Latitude is double latitude && item.Longitude is double longitude)
+                    {
+                        var mapUrl = LocationMapUrl(latitude, longitude);
+                        var largeMapUrl = LargeLocationMapUrl(latitude, longitude);
+                        <div class="location-map-window"><iframe class="location-map" title="@($"Map showing the exact sighting location near {item.LocationLabel}")" src="@mapUrl" loading="lazy" referrerpolicy="no-referrer-when-downgrade"></iframe></div>
+                    }
+                    <p class="location-precision">Place name is approximate; the map pin marks the recorded point.</p>
+                </section>
+            }
+            else if (!item.IsExample)
+            {
+                <p class="location-missing"><Icon Name="pin" /> No location was recorded for this sighting. New Jits request browser location when saved.</p>
+            }
             @if (_removeError) { <p role="alert">Could not remove this Jit. Try again.</p> }
             @if (_speechMessage is not null) { <p class="small muted" role="status">@_speechMessage</p> }
         </div>
@@ -42,24 +71,73 @@ else
 
 @code {
     [Parameter] public string? Id { get; set; }
+    [Parameter] public Guid? AnimalId { get; set; }
+    private static string LocationMapUrl(double latitude, double longitude)
+    {
+        var lat = latitude.ToString("R", System.Globalization.CultureInfo.InvariantCulture);
+        var lon = longitude.ToString("R", System.Globalization.CultureInfo.InvariantCulture);
+        var south = (latitude - 0.004).ToString("R", System.Globalization.CultureInfo.InvariantCulture);
+        var north = (latitude + 0.004).ToString("R", System.Globalization.CultureInfo.InvariantCulture);
+        var west = (longitude - 0.006).ToString("R", System.Globalization.CultureInfo.InvariantCulture);
+        var east = (longitude + 0.006).ToString("R", System.Globalization.CultureInfo.InvariantCulture);
+        return $"https://www.openstreetmap.org/export/embed.html?bbox={west}%2C{south}%2C{east}%2C{north}&layer=mapnik&marker={lat}%2C{lon}";
+    }
+    private static string LargeLocationMapUrl(double latitude, double longitude)
+    {
+        var lat = latitude.ToString("R", System.Globalization.CultureInfo.InvariantCulture);
+        var lon = longitude.ToString("R", System.Globalization.CultureInfo.InvariantCulture);
+        return $"https://www.openstreetmap.org/?mlat={lat}&mlon={lon}#map=16/{lat}/{lon}";
+    }
     private bool _loadError;
     private Sighting? _sighting;
+    private AnimalRecord? _animal;
+    private List<Sighting> _album = [];
+    private int _albumIndex;
+    private Sighting? Current => _album.Count > 0 ? _album[Math.Clamp(_albumIndex, 0, _album.Count - 1)] : _sighting;
+    private string DisplayName(Sighting item) => (item with { Name = _animal?.Name ?? item.Name }).DisplayName;
     private IJSObjectReference? _speech;
     private string? _speechMessage;
     protected override async Task OnParametersSetAsync()
     {
         if (_speech is not null) await _speech.InvokeVoidAsync("stopSpeaking");
         _speechMessage = null;
-        await LoadPhoto();
+        if (AnimalId is Guid animalId) await LoadAnimal(animalId);
+        else await LoadPhoto();
     }
     private async Task LoadPhoto()
     {
         _loadError = false;
+        _animal = null;
+        _album = [];
+        _albumIndex = 0;
         _sighting = Journal.Find(Id);
-        if (_sighting is not null) return;
-        try { await Journal.LoadAsync(); _sighting = Journal.Find(Id); }
+        try
+        {
+            if (_sighting is null) { await Journal.LoadAsync(); _sighting = Journal.Find(Id); }
+            if (_sighting?.AnimalId is Guid animalId) await LoadAnimal(animalId, false);
+        }
         catch { _loadError = true; }
     }
+    private async Task LoadAnimal(Guid animalId, bool reload = true)
+    {
+        _loadError = false;
+        _animal = null;
+        _albumIndex = 0;
+        try
+        {
+            if (reload || Journal.Sightings.Count == 0) await Journal.LoadAsync();
+            if (await Journal.OwnerAsync() is Guid owner) _animal = await Animals.GetAsync(owner, animalId, CancellationToken.None);
+            else _animal = Journal.FindGuestAnimal(animalId);
+            _album = Journal.Sightings.Where(s => s.AnimalId == animalId).OrderBy(s => s.CapturedAt).ToList();
+            _sighting = _album.FirstOrDefault();
+            if (_animal is null && _sighting is { } first)
+                _animal = new(animalId, AnimalCatalogService.SpeciesKey(first.ScientificName, first.Name), first.Name, first.ScientificName, first.Description, _album.Count);
+            if (_album.Count == 0) _loadError = true;
+        }
+        catch { _loadError = true; }
+    }
+    private void PreviousPhoto() { if (_albumIndex > 0) _albumIndex--; }
+    private void NextPhoto() { if (_albumIndex < _album.Count - 1) _albumIndex++; }
     private bool _removing, _removeError;
     private async Task Remove(Sighting item)
     {
@@ -78,7 +156,7 @@ else
         try
         {
             _speech ??= await JS.InvokeAsync<IJSObjectReference>("import", "./js/journal.js");
-            var supported = await _speech.InvokeAsync<bool>("speak", _sighting!.Description, Journal.SpeechRate / 100d);
+            var supported = await _speech.InvokeAsync<bool>("speak", _animal?.Description ?? Current!.Description, Journal.SpeechRate / 100d);
             _speechMessage = supported ? "Playing description. Select Listen again to restart." : "Speech playback isn't available in this browser.";
         }
         catch (JSException) { _speechMessage = "Speech playback could not start. Please try again."; }

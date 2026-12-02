@@ -3,7 +3,7 @@ using System.Text.Json;
 
 namespace JitDexServer.Services;
 
-public sealed record AnimalIdentification(string Name, string Description);
+public sealed record AnimalIdentification(string Name, string Description, string ScientificName = "");
 
 public sealed class AnimalDescriptionService(HttpClient http, IConfiguration configuration)
 {
@@ -21,16 +21,16 @@ public sealed class AnimalDescriptionService(HttpClient http, IConfiguration con
                 responseSchema = new
                 {
                     type = "OBJECT",
-                    properties = new { name = new { type = "STRING" }, description = new { type = "STRING" } },
-                    required = new[] { "name", "description" }
+                    properties = new { name = new { type = "STRING" }, scientificName = new { type = "STRING" }, description = new { type = "STRING" } },
+                    required = new[] { "name", "scientificName", "description" }
                 }
             },
             contents = new[] { new { parts = new object[]
             {
                 new { text = """
-                    Name the main animal using its common name in sentence case (for example, Red fox).
+                    Name the main animal using its common name in sentence case (for example, Red fox) and provide its scientific species name when confident.
                     Use the most specific name the image supports. Use a broader name like Owl if the species is unclear,
-                    or Unidentified Jit if no animal can be identified. Describe toys as toys.
+                    or Unidentified Jit if no animal can be identified. Leave scientificName empty when uncertain. Describe toys as toys.
                     Write one or two short field-guide sentences in the style of this JitDex entry:
                     "Recognizable by its pale, heart-shaped face, this nocturnal Jit is an owl that hunts over open ground."
                     Use Jit naturally, lead with distinctive visible features, and add one reliable habitat or behavior fact
@@ -86,8 +86,9 @@ public sealed class AnimalDescriptionService(HttpClient http, IConfiguration con
                     description = description[(newline + 1)..^3].Trim();
                 var entry = JsonSerializer.Deserialize<AnimalIdentification>(description, JsonSerializerOptions.Web);
                 if (entry?.Name?.Trim() is { Length: > 0 and <= 100 } name &&
-                    entry.Description?.Trim() is { Length: > 0 and <= 1000 } body)
-                    return new(name, body);
+                    entry.Description?.Trim() is { Length: > 0 and <= 1000 } body &&
+                    (entry.ScientificName?.Trim().Length ?? 0) <= 160)
+                    return new(name, body, entry.ScientificName?.Trim() ?? "");
             }
         }
         throw new InvalidOperationException("Gemini returned no description. Try a clearer photo.");

@@ -2,9 +2,11 @@
 @implements IAsyncDisposable
 @inject IJSRuntime JS
 @inject PhotoStore Photos
+@inject AnimalCatalogService Animals
 @inject AnimalDescriptionService Descriptions
 @inject JournalState Journal
 @inject NavigationManager Navigation
+@inject IConfiguration Configuration
 
 <PageTitle>Capture | JitDex</PageTitle>
 <div class="page-heading"><div><h1>Add a Jit</h1><p class="muted">Take a photo or upload one.</p></div></div>
@@ -36,8 +38,28 @@
         {
             <h2>@(_identification?.Name ?? "Your photo")</h2>
             @if (_identification is not null) { <p>@_identification.Description</p> }
-            <div class="stacked-actions"><button class="button primary" @onclick="KeepPhoto" disabled="@Unavailable"><Icon Name="check" /> Keep photo</button><button class="button secondary" @onclick="OpenCamera" disabled="@Unavailable"><Icon Name="camera" /> Retake photo</button><a class="text-link" href="@_photo.Url" download="@_photo.Name">Download a copy <Icon Name="arrow" /></a></div>
+            <div class="stacked-actions">
+                @if (_matchingAnimal is { } match)
+                {
+                    <div class="animal-match" role="status"><strong>You've recorded this species before.</strong><span>@match.Name · @match.PhotoCount photo@(match.PhotoCount == 1 ? "" : "s")</span></div>
+                    <button class="button primary" @onclick="() => SavePhoto(match)" disabled="@Unavailable">Add to this animal</button>
+                    <button class="button secondary" @onclick="() => SavePhoto(null)" disabled="@Unavailable">Create a separate animal page</button>
+                    <button class="text-link" @onclick="ClearMatch" disabled="@Unavailable">Choose later</button>
+                }
+                else if (_lookupFailed)
+                {
+                    <p class="small muted">Animal lookup is unavailable right now. You can still keep this photo without an album.</p>
+                    <button class="button primary" @onclick="RetryAnimalLookup" disabled="@Unavailable">Try lookup again</button>
+                    <button class="button secondary" @onclick="() => SavePhotoWithoutAlbum()" disabled="@Unavailable">Keep photo without an album</button>
+                }
+                else
+                {
+                    <button class="button primary" @onclick="KeepPhoto" disabled="@Unavailable"><Icon Name="check" /> Keep photo</button>
+                }
+                <button class="button secondary" @onclick="OpenCamera" disabled="@Unavailable"><Icon Name="camera" /> Retake photo</button><a class="text-link" href="@_photo.Url" download="@_photo.Name">Download a copy <Icon Name="arrow" /></a>
+            </div>
             <p class="small muted"><AuthorizeView><Authorized>Kept photos are saved to your account.</Authorized><NotAuthorized>Guest photos remain in this tab only.</NotAuthorized></AuthorizeView></p>
+            <p class="small muted location-consent">Keeping this photo will ask for your location. Coordinates are sent to <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap</a> to find a nearby place name; JitDex saves the exact point for the detail map.</p>
         }
         else
         {
@@ -45,6 +67,7 @@
         }
         <div class="upload-panel"><label class="upload-button" for="upload-input"><Icon Name="upload" /> Upload photo</label><input @ref="_uploadInput" class="file-input" id="upload-input" type="file" accept="image/jpeg,image/png,image/webp" aria-describedby="photo-help" disabled="@Unavailable" @onchange="UploadPhoto" /><p id="photo-help" class="small muted">JPEG, PNG or WebP. Up to 15 MB.</p></div>
         @if (_busy) { <p class="notice" role="status">@_status</p> }
+        @if (_locationMessage is not null) { <p class="small muted" role="status">@_locationMessage</p> }
         @if (_error is not null) { <p class="notice error" role="alert">@_error</p> }
     </aside>
 </div>
@@ -52,6 +75,7 @@
 @code {
     private ElementReference _video, _uploadInput;
     private IJSObjectReference? _module;
+    private IJSObjectReference? _locationModule;
     private PhotoPreview? _photo;
     private AnimalIdentification? _identification;
     private CameraDevice[] _devices = [];
@@ -61,6 +85,9 @@
     private string _status = "Preparing photo...";
     private string _deviceId = "";
     private bool _busy, _disposed, _cameraOpen;
+    private string? _locationMessage;
+    private AnimalRecord? _matchingAnimal;
+    private bool _lookupFailed;
     private bool Unavailable => _module is null || _busy;
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
@@ -71,6 +98,7 @@
             var module = await JS.InvokeAsync<IJSObjectReference>("import", "./js/photoCapture.js");
             if (_disposed) { await module.DisposeAsync(); return; }
             _module = module;
+            _locationModule = await JS.InvokeAsync<IJSObjectReference>("import", "./js/location.js");
         }
         catch (JSException)
         {
@@ -166,6 +194,8 @@
     {
         await ClearPhoto();
         _identification = null;
+        _matchingAnimal = null;
+        _lookupFailed = false;
         _photo = photo;
         _photoId = Guid.NewGuid();
     }
@@ -180,7 +210,66 @@
     private Task KeepPhoto() => Run(async () =>
     {
         if (_photo is null) return;
+        if (_identification is { } identified && await Journal.OwnerAsync() is Guid owner)
+        {
+            _status = "Checking your previous Jits...";
+            StateHasChanged();
+            try { _matchingAnimal = await Animals.FindMatchAsync(owner, identified, _lifetime.Token); }
+            catch
+            {
+                _lookupFailed = true;
+                _error = "Couldn't check your previous Jits. You can retry or keep this photo without an album.";
+                return;
+            }
+        }
+        else if (_identification is { } guestIdentification)
+            _matchingAnimal = Journal.FindGuestMatch(guestIdentification);
+
+        if (_matchingAnimal is not null) return;
+        await PersistPhoto(null);
+    });
+
+    private Task SavePhoto(AnimalRecord? target) => Run(() => PersistPhoto(target));
+    private Task SavePhotoWithoutAlbum() => Run(() => PersistPhoto(null, false));
+    private Task RetryAnimalLookup()
+    {
+        _lookupFailed = false;
+        return KeepPhoto();
+    }
+    private void ClearMatch() => _matchingAnimal = null;
+
+    private async Task PersistPhoto(AnimalRecord? target, bool groupAnimal = true)
+    {
+        if (_photo is null) return;
+        var identification = target is null ? _identification :
+            new AnimalIdentification(target.Name, target.Description, target.ScientificName);
+        var recordedAt = DateTimeOffset.UtcNow;
+        if (_locationModule is not null)
+        {
+            try
+            {
+                var localTime = await _locationModule.InvokeAsync<string>("localTimestamp");
+                if (DateTimeOffset.TryParse(localTime, System.Globalization.CultureInfo.InvariantCulture,
+                    System.Globalization.DateTimeStyles.RoundtripKind, out var parsed)) recordedAt = parsed;
+            }
+            catch (JSException) { }
+        }
         _status = "Saving photo...";
+        _locationMessage = null;
+        SightingLocation? location = null;
+        try
+        {
+            var reverseGeocodeUrl = Configuration["Location:ReverseGeocodeUrl"] ?? "https://nominatim.openstreetmap.org/reverse";
+            location = await _locationModule!.InvokeAsync<SightingLocation?>("captureLocation", reverseGeocodeUrl);
+            _locationMessage = location is null ? "Location was not available. The photo will be saved without it." : null;
+        }
+        catch (JSException)
+        {
+            _locationMessage = "Location was not available. The photo will be saved without it.";
+        }
+        var animalId = target?.Id;
+        var createAnimal = groupAnimal && target is null && identification is not null && AnimalCatalogService.SpeciesKey(identification.ScientificName, identification.Name).Length > 0;
+        if (createAnimal) animalId = Guid.NewGuid();
         if (await Journal.OwnerAsync() is Guid owner)
         {
             try
@@ -190,7 +279,16 @@
                 await using var stream = await image.OpenReadStreamAsync(PhotoStore.MaxBytes, token);
                 using var buffer = new MemoryStream();
                 await stream.CopyToAsync(buffer, token);
-                await Photos.SaveAsync(owner, _photoId, _photo.Name, buffer.ToArray(), token, _identification);
+                await Photos.SaveAsync(owner, _photoId, _photo.Name, buffer.ToArray(), token, identification, location, animalId, recordedAt);
+                if (createAnimal)
+                {
+                    try { await Animals.CreateAsync(owner, animalId!.Value, identification!, token); }
+                    catch
+                    {
+                        await Photos.RemoveAsync(owner, _photoId);
+                        throw;
+                    }
+                }
                 if (_disposed) return;
                 await ClearPhoto();
             }
@@ -205,12 +303,15 @@
         {
             await _module!.InvokeVoidAsync("keepPreview", _video, _photo.Url);
             if (_disposed) return;
-            Journal.Keep(_photo.Url, _photo.Name, _identification?.Description, _identification?.Name);
+            if (animalId is Guid guestAnimalId && createAnimal && identification is not null)
+                Journal.RegisterGuestAnimal(guestAnimalId, identification);
+            Journal.Keep(_photo.Url, _photo.Name, identification?.Description, identification?.Name, location,
+                recordedAt, identification?.ScientificName, animalId);
             _photo = null;
         }
         await StopCamera();
         Navigation.NavigateTo("jits");
-    });
+    }
 
     public async ValueTask DisposeAsync()
     {
@@ -222,6 +323,7 @@
         {
             await _module.InvokeVoidAsync("disposeCamera", _video);
             await _module.DisposeAsync();
+            if (_locationModule is not null) await _locationModule.DisposeAsync();
         }
         catch (JSDisconnectedException) { }
     }

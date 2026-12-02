@@ -17,7 +17,8 @@ public sealed class PhotoStore(IConfiguration configuration)
     public static Guid? Owner(ClaimsPrincipal user) =>
         user.Identity?.IsAuthenticated == true && Guid.TryParse(user.FindFirstValue(ClaimTypes.NameIdentifier), out var id) ? id : null;
 
-    public async Task SaveAsync(Guid owner, Guid id, string fileName, byte[] bytes, CancellationToken token, AnimalIdentification? identification = null)
+    public async Task SaveAsync(Guid owner, Guid id, string fileName, byte[] bytes, CancellationToken token, AnimalIdentification? identification = null,
+        SightingLocation? location = null, Guid? animalId = null, DateTimeOffset? capturedAt = null)
     {
         var mime = bytes.Length >= 12 ? bytes switch
         {
@@ -39,7 +40,16 @@ public sealed class PhotoStore(IConfiguration configuration)
         if (identification is not null)
         {
             options.Metadata["name"] = Encode(identification.Name);
+            options.Metadata["scientificname"] = Encode(identification.ScientificName);
             options.Metadata["description"] = Encode(identification.Description);
+        }
+        if (animalId is Guid groupId) options.Metadata["animalid"] = groupId.ToString("N");
+        if (capturedAt is DateTimeOffset recordedAt) options.Metadata["capturedat"] = recordedAt.ToString("O", System.Globalization.CultureInfo.InvariantCulture);
+        if (location is not null && location.Latitude is >= -90 and <= 90 && location.Longitude is >= -180 and <= 180)
+        {
+            options.Metadata["locationlabel"] = Encode(location.Label);
+            options.Metadata["latitude"] = location.Latitude.ToString("R", System.Globalization.CultureInfo.InvariantCulture);
+            options.Metadata["longitude"] = location.Longitude.ToString("R", System.Globalization.CultureInfo.InvariantCulture);
         }
         try { await blob.UploadAsync(BinaryData.FromBytes(bytes), options, token); }
         catch (RequestFailedException ex) when (ex.ErrorCode == "BlobAlreadyExists" || ex.Status == 412) { }
@@ -75,9 +85,16 @@ public sealed class PhotoStore(IConfiguration configuration)
         {
             if (!Guid.TryParseExact(blob.Name, "N", out _)) continue;
             var name = Decode(blob.Metadata, "name");
-            items.Add(new(blob.Name, name.Length == 0 ? "Unidentified Jit" : name, "", $"/photos/{blob.Name}",
-                Decode(blob.Metadata, "description"), blob.Properties.CreatedOn.GetValueOrDefault(),
-                false, Decode(blob.Metadata, "filename"), name.Length == 0 && blob.Metadata.ContainsKey("description")));
+            var scientificName = Decode(blob.Metadata, "scientificname");
+            double? latitude = blob.Metadata.TryGetValue("latitude", out var latitudeText) && double.TryParse(latitudeText, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var lat) ? lat : null;
+            double? longitude = blob.Metadata.TryGetValue("longitude", out var longitudeText) && double.TryParse(longitudeText, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var lon) ? lon : null;
+            var capturedAt = blob.Metadata.TryGetValue("capturedat", out var capturedAtText) && DateTimeOffset.TryParse(capturedAtText, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.RoundtripKind, out var parsedAt)
+                ? parsedAt : blob.Properties.CreatedOn.GetValueOrDefault();
+            Guid? animalId = blob.Metadata.TryGetValue("animalid", out var animalIdText) && Guid.TryParseExact(animalIdText, "N", out var parsedAnimalId) ? parsedAnimalId : null;
+            items.Add(new(blob.Name, name.Length == 0 ? "Unidentified Jit" : name, scientificName, $"/photos/{blob.Name}",
+                Decode(blob.Metadata, "description"), capturedAt,
+                false, Decode(blob.Metadata, "filename"), name.Length == 0 && blob.Metadata.ContainsKey("description"),
+                Decode(blob.Metadata, "locationlabel") is { Length: > 0 } label ? label : null, latitude, longitude, animalId));
         }
         return items.OrderByDescending(s => s.CapturedAt).ToList();
     }
@@ -89,6 +106,7 @@ public sealed class PhotoStore(IConfiguration configuration)
         var metadata = properties.Metadata;
         if (metadata.ContainsKey("name")) return ReadIdentification(metadata);
         metadata["name"] = Encode(description.Name);
+        metadata["scientificname"] = Encode(description.ScientificName);
         metadata["description"] = Encode(description.Description);
         try { await blob.SetMetadataAsync(metadata, new BlobRequestConditions { IfMatch = properties.ETag }, token); }
         catch (RequestFailedException ex) when (ex.Status == 412)
@@ -96,6 +114,24 @@ public sealed class PhotoStore(IConfiguration configuration)
             return ReadIdentification((await blob.GetPropertiesAsync(cancellationToken: token)).Value.Metadata);
         }
         return description;
+    }
+
+    public async Task SetAnimalIdAsync(Guid owner, Guid id, Guid animalId, CancellationToken token)
+    {
+        var blob = Container(owner).GetBlobClient(id.ToString("N"));
+        for (var attempt = 0; attempt < 3; attempt++)
+        {
+            var properties = (await blob.GetPropertiesAsync(cancellationToken: token)).Value;
+            var metadata = properties.Metadata;
+            metadata["animalid"] = animalId.ToString("N");
+            try
+            {
+                await blob.SetMetadataAsync(metadata, new BlobRequestConditions { IfMatch = properties.ETag }, token);
+                return;
+            }
+            catch (RequestFailedException ex) when (ex.Status == 412 && attempt < 2) { }
+        }
+        throw new InvalidOperationException("The Jit metadata changed while it was being grouped.");
     }
 
     public async Task<IResult> ReadAsync(Guid id, HttpContext context)

@@ -33,7 +33,7 @@ else if (_profile is { } profile)
                     <div class="card-image"><img src="@($"profiles/{Id}/photos/{jit.Id}")" alt="@jit.DisplayName" loading="lazy" /></div>
                     <div class="card-copy">
                         <h2>@jit.DisplayName</h2>
-                        <time class="card-date" datetime="@jit.CapturedAt.ToString("yyyy-MM-dd")">@jit.CapturedAt.ToString("dd MMM yyyy")</time>
+                        <time class="card-date" datetime="@jit.CapturedAt.ToString("O")">@jit.CapturedAt.ToString("dd MMM yyyy · h:mm tt")</time>
                         @if (!string.IsNullOrWhiteSpace(jit.Description)) { <p>@jit.Description</p> }
                     </div>
                 </article>
